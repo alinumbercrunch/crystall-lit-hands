@@ -7,12 +7,15 @@ import { KEYS, loadHome, parseHome, renderHome } from "./home.js";
 
 const read = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const committed = () => parseYaml(read("content/home.yml"));
-const withField = (path, value) => {
+const withFields = (fields) => {
   const data = committed();
-  const keys = path.split(".");
-  keys.slice(0, -1).reduce((o, k) => o[k], data)[keys.at(-1)] = value;
+  for (const [path, value] of Object.entries(fields)) {
+    const keys = path.split(".");
+    keys.slice(0, -1).reduce((o, k) => o[k], data)[keys.at(-1)] = value;
+  }
   return parseHome(JSON.stringify(data));
 };
+const withField = (path, value) => withFields({ [path]: value });
 
 test("the committed content/home.yml is valid and fills every key in both languages", () => {
   const { strings, steps, faq } = loadHome();
@@ -47,21 +50,31 @@ test("a missing translation falls back to the other language", () => {
 });
 
 test("renders steps and FAQ, fills keyed elements and meta, leaves other keys alone", () => {
-  const data = withField("hero.heading", { en: "A & *B*", ja: "あ" });
+  // Every text asserted below is set here: the committed file is the editor's to change.
+  const pair = (en, ja) => ({ en, ja });
+  const data = withFields({
+    "page.title": pair("Title & more", "題名"),
+    "page.description": pair('Line one\nand "two"', "説明"),
+    "hero.heading": pair("A & *B*", "あ"),
+    "visit.steps": [1, 2, 3].map((n) => ({ title: pair(`Step ${n}`, `手順${n}`), body: pair(`Body ${n}`, `本文${n}`) })),
+    "faq.items": [{ question: pair("Q & A?", "質問？"), answer: pair("Yes.", "はい。") }],
+  });
   const html = renderHome(
     `<title data-i18n="s.title">old</title><meta name="description" content="old" data-i18n-content="s.desc" />
 <h1 data-i18n-html="s.h1">old</h1><p data-i18n="s.lede">old</p><span data-i18n="lang.switch">日本語</span>
 <div class="cards"><!-- home:visit --></div><!-- home:faq -->`,
     data,
   );
-  assert.match(html, /<title data-i18n="s.title">HAKU — Energy healing salon in Kamakura<\/title>/);
-  assert.match(html, /content="HAKU — a private energy healing salon/);
+  assert.match(html, /<title data-i18n="s.title">Title &amp; more<\/title>/);
+  assert.match(html, /content="Line one\nand &quot;two&quot;" data-i18n-content="s.desc"/);
   assert.match(html, /<h1 data-i18n-html="s.h1">A &amp; <em>B<\/em><\/h1>/);
   assert.match(html, /<span data-i18n="lang.switch">日本語<\/span>/);
   assert.match(html, /card-num">01<\/span>[\s\S]*card-num">03<\/span>/);
-  assert.match(html, /<summary data-text-en="Do I need any experience\?" data-text-ja="経験がなくても大丈夫ですか？">/);
+  assert.doesNotMatch(html, /card-num">04</);
+  assert.match(html, /<h3 data-text-en="Step 3" data-text-ja="手順3">Step 3<\/h3>/);
+  assert.match(html, /<summary data-text-en="Q &amp; A\?" data-text-ja="質問？">Q &amp; A\?<\/summary>/);
   assert.throws(() => renderHome("<!-- home:nope -->", data), /unknown marker/);
-  assert.match(renderHome('<meta property="og:title" data-fill-ja="s.title" content="" />', data), /content="HAKU — 鎌倉のエネルギーヒーリングサロン"/);
+  assert.match(renderHome('<meta property="og:title" data-fill-ja="s.title" content="" />', data), /content="題名"/);
   assert.throws(() => renderHome('<meta data-fill-ja="nope" content="" />', data), /unknown key nope/);
 });
 
